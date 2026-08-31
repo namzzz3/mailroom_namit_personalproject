@@ -1,0 +1,22 @@
+services:
+  mailroom:
+    build: .
+    container_name: mailroom
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file: .env
+    volumes:
+      - ./data:/app/data
+
+  # Optional: expose via Cloudflare Tunnel (no open ports needed).
+  # Remove this service if you use your own reverse proxy.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: mailroom-tunnel
+    restart: unless-stopped
+    command: tunnel run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    depends_on:
+      - mailroom

@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mailroom</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+/* ── Reset & base ─────────────────────────────────────── */
+*,*::before,*::after{box-sizing:border-box;margin:0}
+html{font-family:'Inter',system-ui,sans-serif;font-size:15px;line-height:1.6;
+     color:#1a1a1a;background:#f7f7f5}
+body{min-height:100vh}
+button,input,textarea,select{font:inherit;color:inherit}
+
+/* ── Palette ──────────────────────────────────────────── */
+:root{
+  --bg:#f7f7f5;--surface:#fff;--border:#e2e0dc;
+  --text:#1a1a1a;--text-2:#6b6760;--text-3:#9e9a93;
+  --accent:#2d5be3;--accent-hover:#2249b8;
+  --green:#1a7f37;--red:#c4320a;
+  --radius:8px;--shadow:0 1px 3px rgba(0,0,0,.06);
+}
+
+/* ── Layout ───────────────────────────────────────────── */
+.shell{max-width:720px;margin:0 auto;padding:2rem 1.25rem 4rem}
+header{display:flex;align-items:center;justify-content:space-between;
+       padding-bottom:1.5rem;border-bottom:1px solid var(--border);margin-bottom:2rem}
+header h1{font-size:1.15rem;font-weight:600;letter-spacing:-.02em}
+header .user{display:flex;align-items:center;gap:.75rem;font-size:.85rem;color:var(--text-2)}
+
+/* ── Buttons ──────────────────────────────────────────── */
+.btn{display:inline-flex;align-items:center;gap:.4rem;padding:.5rem 1rem;
+     border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);
+     font-size:.85rem;font-weight:500;cursor:pointer;transition:background .15s,border-color .15s}
+.btn:hover{background:#f0efec;border-color:#ccc}
+.btn.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+.btn.primary:hover{background:var(--accent-hover)}
+.btn.primary:disabled{opacity:.5;cursor:not-allowed}
+.btn.sm{padding:.35rem .7rem;font-size:.8rem}
+.btn.ghost{border:none;background:none;color:var(--text-2)}
+.btn.ghost:hover{color:var(--text);background:#f0efec}
+
+/* ── Sign-in screen ───────────────────────────────────── */
+.signin{text-align:center;padding:6rem 1rem}
+.signin h2{font-size:1.5rem;font-weight:600;margin-bottom:.5rem}
+.signin p{color:var(--text-2);margin-bottom:2rem;max-width:380px;margin-inline:auto}
+.signin .btn{font-size:.95rem;padding:.65rem 1.5rem}
+.signin .btn svg{width:18px;height:18px}
+
+/* ── Tabs ─────────────────────────────────────────────── */
+.tabs{display:flex;gap:0;margin-bottom:1.75rem;border-bottom:1px solid var(--border)}
+.tab{padding:.55rem 1rem;font-size:.85rem;font-weight:500;color:var(--text-2);
+     cursor:pointer;border:none;background:none;border-bottom:2px solid transparent;
+     margin-bottom:-1px;transition:color .15s}
+.tab:hover{color:var(--text)}
+.tab.active{color:var(--accent);border-bottom-color:var(--accent)}
+
+/* ── Form fields ──────────────────────────────────────── */
+label.field{display:block;margin-bottom:1.25rem}
+label.field .lbl{display:block;font-size:.8rem;font-weight:500;color:var(--text-2);margin-bottom:.35rem}
+input[type="text"],input[type="email"],textarea,select{
+  width:100%;padding:.55rem .75rem;border:1px solid var(--border);border-radius:var(--radius);
+  background:var(--surface);font-size:.9rem;transition:border-color .15s}
+input:focus,textarea:focus,select:focus{outline:none;border-color:var(--accent)}
+textarea{resize:vertical;min-height:120px;font-family:inherit}
+
+/* ── Recipients ───────────────────────────────────────── */
+.recipients-box{border:1px solid var(--border);border-radius:var(--radius);
+  background:var(--surface);padding:.5rem .65rem;display:flex;flex-wrap:wrap;gap:.35rem;
+  min-height:44px;cursor:text}
+.recipients-box:focus-within{border-color:var(--accent)}
+.chip{display:inline-flex;align-items:center;gap:.3rem;background:#edecea;
+  border-radius:5px;padding:.2rem .55rem;font-size:.8rem}
+.chip .x{cursor:pointer;color:var(--text-3);font-size:.75rem;line-height:1;padding:0 .1rem}
+.chip .x:hover{color:var(--red)}
+.recipients-box input{border:none;outline:none;flex:1;min-width:160px;
+  padding:.2rem 0;font-size:.85rem;background:transparent}
+.csv-hint{font-size:.75rem;color:var(--text-3);margin-top:.35rem}
+
+/* ── Image upload ─────────────────────────────────────── */
+.img-upload{margin-bottom:1.25rem}
+.img-upload .lbl{font-size:.8rem;font-weight:500;color:var(--text-2);margin-bottom:.35rem}
+.drop-zone{border:1.5px dashed var(--border);border-radius:var(--radius);padding:1.5rem;
+  text-align:center;color:var(--text-3);font-size:.85rem;cursor:pointer;transition:border-color .15s}
+.drop-zone:hover,.drop-zone.over{border-color:var(--accent);color:var(--text-2)}
+.drop-zone img{max-height:100px;margin-top:.5rem;border-radius:4px}
+
+/* ── Preview panel ────────────────────────────────────── */
+.preview-panel{margin-top:1rem;padding:1rem;background:var(--surface);
+  border:1px solid var(--border);border-radius:var(--radius);font-size:.85rem}
+.preview-panel h4{font-weight:600;margin-bottom:.5rem;font-size:.85rem}
+.preview-to{color:var(--text-2);margin-bottom:.35rem}
+.preview-subject{font-weight:500;margin-bottom:.5rem}
+.preview-body{color:var(--text-2);line-height:1.55}
+.preview-nav{display:flex;align-items:center;gap:.75rem;margin-top:.75rem;
+  padding-top:.65rem;border-top:1px solid var(--border)}
+.preview-nav span{font-size:.8rem;color:var(--text-3)}
+
+/* ── Results ──────────────────────────────────────────── */
+.results{margin-top:1.5rem}
+.result-row{display:flex;align-items:center;gap:.6rem;padding:.45rem 0;
+  border-bottom:1px solid var(--border);font-size:.85rem}
+.result-row:last-child{border-bottom:none}
+.dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+.dot.ok{background:var(--green)}
+.dot.fail{background:var(--red)}
+.result-reason{color:var(--text-3);font-size:.8rem}
+
+/* ── Misc ─────────────────────────────────────────────── */
+.mt{margin-top:1.5rem}
+.actions{display:flex;align-items:center;gap:.75rem;margin-top:1.75rem}
+.counter{font-size:.8rem;color:var(--text-3)}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <!-- ── Sign-in ─────────────────────────────────── -->
+  <div id="signin-view" class="signin hidden">
+    <h2>Mailroom</h2>
+    <p>Sign in with your Google account to create personalised email drafts directly in your Gmail.</p>
+    <a href="/auth/login" class="btn primary">
+      <svg viewBox="0 0 48 48"><path fill="#4285F4" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#34A853" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59a14.5 14.5 0 0 1 0-9.18l-7.98-6.19a24.0 24.0 0 0 0 0 21.56l7.98-6.19z"/><path fill="#EA4335" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+      Sign in with Google
+    </a>
+  </div>
+
+  <!-- ── Main app ────────────────────────────────── -->
+  <div id="app-view" class="hidden">
+    <header>
+      <h1>Mailroom</h1>
+      <div class="user">
+        <span id="user-email"></span>
+        <button class="btn sm ghost" onclick="doLogout()">Sign out</button>
+      </div>
+    </header>
+
+    <!-- Tabs -->
+    <div class="tabs">
+      <button class="tab active" data-mode="new" onclick="setMode('new',this)">New emails</button>
+      <button class="tab" data-mode="followup" onclick="setMode('followup',this)">Follow-ups</button>
+    </div>
+
+    <!-- Subject (new only) -->
+    <label class="field" id="subject-field">
+      <span class="lbl">Subject</span>
+      <input type="text" id="subject" placeholder="Hey {{firstName}}, quick update" />
+    </label>
+
+    <!-- Body -->
+    <label class="field">
+      <span class="lbl">Body (HTML — use {{variable}} for merge fields)</span>
+      <textarea id="body" placeholder="Hi {{firstName}},&#10;&#10;Just wanted to follow up on…"></textarea>
+    </label>
+
+    <!-- Image (new only) -->
+    <div class="img-upload" id="image-field">
+      <div class="lbl">Shared image (optional)</div>
+      <div class="drop-zone" id="drop-zone" onclick="document.getElementById('file-input').click()">
+        Drop an image here or click to browse
+        <input type="file" id="file-input" accept="image/*" class="hidden" />
+      </div>
+    </div>
+
+    <!-- Recipients -->
+    <label class="field">
+      <span class="lbl">Recipients</span>
+      <div class="recipients-box" id="recipients-box" onclick="this.querySelector('input').focus()">
+        <input type="text" id="recipient-input" placeholder="name@example.com — press Enter or paste CSV" />
+      </div>
+      <div class="csv-hint">Paste CSV rows: email, firstName, company, …  (first column = email, header row auto-detected)</div>
+    </label>
+
+    <!-- Actions -->
+    <div class="actions">
+      <button class="btn primary" id="create-btn" onclick="createDrafts()">Create drafts</button>
+      <button class="btn sm" onclick="showPreview()" id="preview-btn">Preview</button>
+      <span class="counter" id="count"></span>
+    </div>
+
+    <!-- Preview -->
+    <div id="preview" class="preview-panel hidden"></div>
+
+    <!-- Results -->
+    <div id="results" class="results hidden"></div>
+  </div>
+</div>
+
+<script>
+/* ── State ──────────────────────────────────────────────── */
+let mode = "new";
+let recipients = [];          // [{email, firstName?, company?, ...}]
+let sharedImageB64 = null;
+let previewIdx = 0;
+
+/* ── Boot ───────────────────────────────────────────────── */
+(async () => {
+  const r = await fetch("/api/me");
+  const d = await r.json();
+  if (d.connected) {
+    document.getElementById("user-email").textContent = d.email;
+    show("app-view"); hide("signin-view");
+  } else {
+    show("signin-view"); hide("app-view");
+  }
+})();
+
+function show(id){document.getElementById(id).classList.remove("hidden")}
+function hide(id){document.getElementById(id).classList.add("hidden")}
+
+/* ── Mode tabs ──────────────────────────────────────────── */
+function setMode(m, btn){
+  mode = m;
+  document.querySelectorAll(".tab").forEach(t=>t.classList.remove("active"));
+  btn.classList.add("active");
+  document.getElementById("subject-field").classList.toggle("hidden", m==="followup");
+  document.getElementById("image-field").classList.toggle("hidden", m==="followup");
+  hide("preview"); hide("results");
+}
+
+/* ── Recipients ─────────────────────────────────────────── */
+const recipientInput = document.getElementById("recipient-input");
+const recipientBox = document.getElementById("recipients-box");
+
+recipientInput.addEventListener("keydown", e => {
+  if (e.key === "Enter" || e.key === "," || e.key === "Tab") {
+    e.preventDefault();
+    addRecipient(recipientInput.value.trim());
+    recipientInput.value = "";
+  }
+  if (e.key === "Backspace" && !recipientInput.value && recipients.length) {
+    recipients.pop(); renderChips();
+  }
+});
+
+recipientInput.addEventListener("paste", e => {
+  e.preventDefault();
+  const text = (e.clipboardData || window.clipboardData).getData("text");
+  parseCSV(text);
+});
+
+function addRecipient(val) {
+  if (!val) return;
+  const email = val.replace(/[<>]/g, "").trim();
+  if (!email.includes("@")) return;
+  if (recipients.some(r => r.email === email)) return;
+  recipients.push({email});
+  renderChips();
+}
+
+function parseCSV(text) {
+  const lines = text.trim().split(/\r?\n/).map(l => l.split(/[,\t]/));
+  if (!lines.length) return;
+  // Detect header row
+  let headers = null;
+  const first = lines[0].map(c => c.trim().toLowerCase());
+  if (first.includes("email") || first.includes("e-mail")) {
+    headers = first.map(h => h.replace(/[\s-]/g, ""));
+    lines.shift();
+  }
+  for (const cols of lines) {
+    const clean = cols.map(c => c.trim().replace(/^["']|["']$/g, ""));
+    if (!clean[0]) continue;
+    const obj = {};
+    if (headers) {
+      headers.forEach((h, i) => { if (clean[i]) obj[h] = clean[i]; });
+      obj.email = obj.email || clean[0];
+    } else {
+      obj.email = clean[0];
+      if (clean[1]) obj.firstName = clean[1];
+      if (clean[2]) obj.company = clean[2];
+    }
+    if (obj.email.includes("@") && !recipients.some(r => r.email === obj.email)) {
+      recipients.push(obj);
+    }
+  }
+  renderChips();
+}
+
+function removeRecipient(idx) { recipients.splice(idx, 1); renderChips(); }
+
+function renderChips() {
+  recipientBox.querySelectorAll(".chip").forEach(c => c.remove());
+  recipients.forEach((r, i) => {
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    chip.innerHTML = `${esc(r.email)} <span class="x" onclick="removeRecipient(${i})">✕</span>`;
+    recipientBox.insertBefore(chip, recipientInput);
+  });
+  document.getElementById("count").textContent = recipients.length
+    ? `${recipients.length} recipient${recipients.length > 1 ? "s" : ""}`
+    : "";
+}
+
+/* ── Image upload ───────────────────────────────────────── */
+const dropZone = document.getElementById("drop-zone");
+const fileInput = document.getElementById("file-input");
+
+["dragover","dragenter"].forEach(ev => dropZone.addEventListener(ev, e => {
+  e.preventDefault(); dropZone.classList.add("over");
+}));
+["dragleave","drop"].forEach(ev => dropZone.addEventListener(ev, () => dropZone.classList.remove("over")));
+
+dropZone.addEventListener("drop", e => { e.preventDefault(); handleFile(e.dataTransfer.files[0]); });
+fileInput.addEventListener("change", () => { if (fileInput.files[0]) handleFile(fileInput.files[0]); });
+
+function handleFile(file) {
+  if (!file || !file.type.startsWith("image/")) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    sharedImageB64 = reader.result.split(",")[1];
+    dropZone.innerHTML = `<img src="${reader.result}" alt="uploaded" /><br>Click to replace`;
+  };
+  reader.readAsDataURL(file);
+}
+
+/* ── Preview ────────────────────────────────────────────── */
+function showPreview() {
+  if (!recipients.length) return;
+  previewIdx = 0;
+  renderPreview();
+  show("preview");
+}
+
+function renderPreview() {
+  const r = recipients[previewIdx];
+  const vars = {...r};
+  const subj = mode === "new" ? renderTemplate(document.getElementById("subject").value, vars) : "(reply in existing thread)";
+  const body = renderTemplate(document.getElementById("body").value, vars);
+  document.getElementById("preview").innerHTML = `
+    <h4>Preview</h4>
+    <div class="preview-to">To: ${esc(r.email)}</div>
+    <div class="preview-subject">${esc(subj)}</div>
+    <div class="preview-body">${body.replace(/\n/g,"<br>")}</div>
+    <div class="preview-nav">
+      <button class="btn sm" ${previewIdx===0?"disabled":""} onclick="previewIdx--;renderPreview()">← Prev</button>
+      <span>${previewIdx+1} / ${recipients.length}</span>
+      <button class="btn sm" ${previewIdx>=recipients.length-1?"disabled":""} onclick="previewIdx++;renderPreview()">Next →</button>
+    </div>`;
+}
+
+function renderTemplate(tpl, vars) {
+  return tpl.replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] || `{{${k}}}`);
+}
+
+/* ── Create drafts ──────────────────────────────────────── */
+async function createDrafts() {
+  if (!recipients.length) return;
+  const btn = document.getElementById("create-btn");
+  btn.disabled = true; btn.textContent = "Creating…";
+
+  const drafts = recipients.map(r => {
+    const vars = {...r};
+    const item = {
+      to: r.email,
+      body: renderTemplate(document.getElementById("body").value, vars),
+      variables: vars,
+    };
+    if (mode === "new") item.subject = renderTemplate(document.getElementById("subject").value, vars);
+    return item;
+  });
+
+  try {
+    const resp = await fetch("/api/create-drafts", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        campaign: mode,
+        drafts,
+        sharedImage: mode === "new" ? sharedImageB64 : undefined,
+      }),
+    });
+    if (resp.status === 401) { location.reload(); return; }
+    const data = await resp.json();
+    renderResults(data);
+  } catch (err) {
+    alert("Request failed: " + err.message);
+  } finally {
+    btn.disabled = false; btn.textContent = "Create drafts";
+  }
+}
+
+function renderResults(data) {
+  const el = document.getElementById("results");
+  el.innerHTML = `<h4 style="font-size:.85rem;font-weight:600;margin-bottom:.5rem">
+    Created ${data.created} of ${data.total} drafts</h4>` +
+    data.results.map(r => `
+      <div class="result-row">
+        <span class="dot ${r.ok?"ok":"fail"}"></span>
+        <span>${esc(r.to)}</span>
+        ${r.reason ? `<span class="result-reason">— ${esc(r.reason)}</span>` : ""}
+      </div>`).join("");
+  show("results");
+}
+
+/* ── Logout ─────────────────────────────────────────────── */
+async function doLogout() {
+  await fetch("/api/logout", {method:"POST"});
+  location.reload();
+}
+
+/* ── Util ───────────────────────────────────────────────── */
+function esc(s) {
+  const d = document.createElement("div");
+  d.textContent = s || "";
+  return d.innerHTML;
+}
+</script>
+</body>
+</html>

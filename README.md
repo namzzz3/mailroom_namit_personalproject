@@ -1,0 +1,109 @@
+# Mailroom
+
+A self-hosted web app that lets small teams create personalised Gmail drafts at scale — new emails with merge fields or threaded follow-ups — without ever sending automatically.
+
+Each team member signs in with their own Google account. Drafts land in *their* Gmail, ready for a human to review and hit Send.
+
+## Why
+
+Mass-email tools send on your behalf and land in spam. Mailroom takes a different approach: it writes drafts into your real inbox so every message goes out from *you*, threaded correctly, with your signature. Nothing is sent until you click Send in Gmail.
+
+## Features
+
+- **Google OAuth per user** — each person signs in once; tokens are stored server-side.
+- **New-email mode** — compose a template with `{{firstName}}`, `{{company}}`, etc., add recipients (type or paste CSV), and create one draft per person.
+- **Follow-up mode** — finds each recipient's latest thread and drafts an in-thread reply with the correct `Subject`, `In-Reply-To`, and `References` headers.
+- **Inline images** — attach a shared image that gets embedded in every draft.
+- **Live preview** — step through each personalised draft before creating anything.
+- **Minimal permissions** — only `gmail.compose` (create drafts) and `gmail.readonly` (find threads for follow-ups). Cannot send or delete.
+
+## Architecture
+
+```
+┌───────────────────────────────────────┐
+│  Browser (SPA — vanilla JS)          │
+│  index.html                          │
+└──────────────┬────────────────────────┘
+               │  JSON API
+┌──────────────▼────────────────────────┐
+│  FastAPI                              │
+│  ├── /auth/login, /auth/callback      │  ← Google OAuth
+│  ├── /api/me, /api/logout             │
+│  └── /api/create-drafts               │  ← batch draft creation
+├───────────────────────────────────────┤
+│  gmail.py          store.py           │
+│  Gmail API         file-backed tokens │
+│  (compose/read)    (one JSON per user)│
+└───────────────────────────────────────┘
+```
+
+## Quick start
+
+### 1. Google Cloud setup (one-time, ~10 min)
+
+1. Create a project at [console.cloud.google.com](https://console.cloud.google.com).
+2. Enable the **Gmail API** (APIs & Services → Library).
+3. Configure the **OAuth consent screen** — choose *Internal* for a Workspace domain (no verification needed) or *External* + add test users.
+4. Create an **OAuth client ID** (Web application). Set the authorised redirect URI to `http://localhost:8000/auth/callback` for local dev.
+5. Copy the Client ID and Client Secret.
+
+### 2. Configure
+
+```bash
+cp .env.example .env
+# fill in GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and generate a secret key:
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+### 3. Run locally
+
+```bash
+pip install -r requirements.txt
+uvicorn app.main:app --reload
+# open http://localhost:8000
+```
+
+### 4. Production (Docker)
+
+```bash
+docker compose up -d --build
+```
+
+The included `docker-compose.yml` runs the app on port 8000 with an optional Cloudflare Tunnel sidecar — no inbound firewall ports needed. Set `TUNNEL_TOKEN` in `.env` to enable it, or swap in your own reverse proxy.
+
+## Project structure
+
+```
+mailroom/
+├── app/
+│   ├── __init__.py
+│   ├── config.py       # env-var configuration
+│   ├── store.py        # per-user token storage (file-backed, 0600)
+│   ├── gmail.py        # Gmail API helpers (new drafts + follow-ups)
+│   ├── main.py         # FastAPI routes
+│   └── static/
+│       └── index.html  # SPA frontend
+├── .env.example
+├── Dockerfile
+├── docker-compose.yml
+├── requirements.txt
+└── LICENSE
+```
+
+## Security notes
+
+- Tokens are stored as individual files in `./data/` with `0600` permissions.
+- The app **never sends mail** — it only creates drafts. Revoke access anytime at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+- Session cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` when served over HTTPS.
+- Set `MAILROOM_ALLOWED_DOMAIN` to restrict sign-in to your team's domain.
+
+## Tech stack
+
+- **Backend:** Python 3.12, FastAPI, Google API Python Client
+- **Frontend:** Vanilla JavaScript (single HTML file, no build step)
+- **Auth:** Google OAuth 2.0 with offline refresh tokens
+- **Deployment:** Docker, Cloudflare Tunnel (optional)
+
+## License
+
+MIT
