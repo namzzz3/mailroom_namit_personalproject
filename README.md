@@ -1,6 +1,6 @@
 # Mailroom
 
-A self-hosted web app that lets small teams create personalised Gmail drafts at scale — new emails with merge fields or threaded follow-ups — without ever sending automatically.
+I created this tool that lets me create personalised Gmail drafts at scale — new emails with merge fields or threaded follow-ups — without ever sending automatically.
 
 Each team member signs in with their own Google account. Drafts land in *their* Gmail, ready for a human to review and hit Send.
 
