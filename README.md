@@ -71,6 +71,14 @@ docker compose up -d --build
 
 The included `docker-compose.yml` runs the app on port 8000 with an optional Cloudflare Tunnel sidecar — no inbound firewall ports needed. Set `TUNNEL_TOKEN` in `.env` to enable it, or swap in your own reverse proxy.
 
+### 5. Production (Render)
+
+1. In Render, choose **New → Blueprint** and select this repo (it reads `render.yaml`).
+2. Enter `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `MAILROOM_ALLOWED_DOMAIN`. The secret key is generated.
+3. Add `https://<your-service>.onrender.com/auth/callback` to the OAuth client's authorised redirect URIs.
+
+On the free plan the service sleeps when idle and sign-ins are lost on restart. See the comment in `render.yaml` to add a disk on a paid plan.
+
 ## Project structure
 
 ```

@@ -1,0 +1,22 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: mailroom
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/me
+    envVars:
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: MAILROOM_ALLOWED_DOMAIN # e.g. yourcompany.com
+        sync: false
+      - key: MAILROOM_SECRET_KEY
+        generateValue: true
+    # The free plan has no persistent disk, so users sign in again after a
+    # restart. To keep sign-ins, change plan to a paid one and uncomment:
+    # disk:
+    #   name: mailroom-data
+    #   mountPath: /app/data
+    #   sizeGB: 1
