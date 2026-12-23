@@ -12,6 +12,7 @@ Routes:
 import os
 
 from fastapi import FastAPI, Request, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse, JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import URLSafeSerializer, BadSignature
@@ -161,19 +162,29 @@ async def create_drafts(request: Request):
         raise HTTPException(401, "not_connected")
 
     payload = await request.json()
-    campaign = payload.get("campaign", "new")
-    shared_image = payload.get("sharedImage")
-    items = payload.get("drafts", [])
+    # Gmail calls block, so keep them off the event loop (health checks run there).
+    return await run_in_threadpool(_create_drafts, email, payload)
 
+
+def _create_drafts(email: str, payload: dict) -> dict:
+    items = payload.get("drafts", [])
+    try:
+        files = gmail.parse_files(
+            payload.get("images") or [], payload.get("attachments") or []
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+    followup = payload.get("campaign") == "followup"
+    create = gmail.create_followup_draft if followup else gmail.create_new_draft
     results = []
     for item in items:
         try:
-            if campaign == "followup":
-                results.append(gmail.create_followup_draft(email, item))
-            else:
-                results.append(gmail.create_new_draft(email, item, shared_image))
+            results.append(create(email, item, files))
         except Exception as e:
-            results.append({"to": item.get("to"), "ok": False, "reason": str(e)})
+            results.append(
+                {"to": item.get("to"), "ok": False, "reason": gmail.explain_error(e)}
+            )
 
     ok_count = sum(1 for r in results if r.get("ok"))
     return {"created": ok_count, "total": len(items), "results": results}

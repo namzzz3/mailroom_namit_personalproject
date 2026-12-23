@@ -85,7 +85,16 @@ textarea{resize:vertical;min-height:120px;font-family:inherit}
 .drop-zone{border:1.5px dashed var(--border);border-radius:var(--radius);padding:1.5rem;
   text-align:center;color:var(--text-3);font-size:.85rem;cursor:pointer;transition:border-color .15s}
 .drop-zone:hover,.drop-zone.over{border-color:var(--accent);color:var(--text-2)}
-.drop-zone img{max-height:100px;margin-top:.5rem;border-radius:4px}
+.file-list{display:flex;flex-direction:column;gap:.4rem;margin-top:.5rem}
+.file-row{display:flex;align-items:center;gap:.6rem;font-size:.8rem;background:var(--surface);
+  border:1px solid var(--border);border-radius:var(--radius);padding:.4rem .6rem}
+.file-row img{width:36px;height:36px;object-fit:cover;border-radius:4px}
+.file-row .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-row .size{color:var(--text-3)}
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+@media(max-width:560px){.two-col{grid-template-columns:1fr;gap:0}}
+.notice{margin-top:1rem;padding:.65rem .85rem;border:1px solid var(--red);border-radius:var(--radius);
+  color:var(--red);background:var(--surface);font-size:.85rem}
 
 /* ── Preview panel ────────────────────────────────────── */
 .preview-panel{margin-top:1rem;padding:1rem;background:var(--surface);
@@ -93,7 +102,8 @@ textarea{resize:vertical;min-height:120px;font-family:inherit}
 .preview-panel h4{font-weight:600;margin-bottom:.5rem;font-size:.85rem}
 .preview-to{color:var(--text-2);margin-bottom:.35rem}
 .preview-subject{font-weight:500;margin-bottom:.5rem}
-.preview-body{color:var(--text-2);line-height:1.55}
+.preview-body{display:block;width:100%;height:320px;border:1px solid var(--border);border-radius:6px;background:#fff}
+.preview-files{color:var(--text-2);margin-top:.5rem}
 .preview-nav{display:flex;align-items:center;gap:.75rem;margin-top:.75rem;
   padding-top:.65rem;border-top:1px solid var(--border)}
 .preview-nav span{font-size:.8rem;color:var(--text-3)}
@@ -152,17 +162,25 @@ textarea{resize:vertical;min-height:120px;font-family:inherit}
 
     <!-- Body -->
     <label class="field">
-      <span class="lbl">Body (HTML — use {{variable}} for merge fields)</span>
+      <span class="lbl">Body (plain text or HTML — use {{variable}} for merge fields)</span>
       <textarea id="body" placeholder="Hi {{firstName}},&#10;&#10;Just wanted to follow up on…"></textarea>
     </label>
 
-    <!-- Image (new only) -->
-    <div class="img-upload" id="image-field">
-      <div class="lbl">Shared image (optional)</div>
-      <div class="drop-zone" id="drop-zone" onclick="document.getElementById('file-input').click()">
-        Drop an image here or click to browse
-        <input type="file" id="file-input" accept="image/*" class="hidden" />
-      </div>
+    <!-- Images -->
+    <div class="img-upload">
+      <div class="lbl">Images (optional, shown inside the email)</div>
+      <div class="drop-zone" id="image-zone">Drop images here or click to browse</div>
+      <input type="file" id="image-input" accept="image/png,image/jpeg,image/gif,image/webp" multiple class="hidden" />
+      <div class="file-list" id="image-list"></div>
+      <div class="csv-hint">Images go at the end of the email. To place one elsewhere, type its tag, e.g. {{image1}}, in the body.</div>
+    </div>
+
+    <!-- PDFs -->
+    <div class="img-upload">
+      <div class="lbl">PDF attachments (optional)</div>
+      <div class="drop-zone" id="pdf-zone">Drop PDFs here or click to browse</div>
+      <input type="file" id="pdf-input" accept="application/pdf,.pdf" multiple class="hidden" />
+      <div class="file-list" id="pdf-list"></div>
     </div>
 
     <!-- Recipients -->
@@ -174,12 +192,26 @@ textarea{resize:vertical;min-height:120px;font-family:inherit}
       <div class="csv-hint">Paste CSV rows: email, firstName, company, …  (first column = email, header row auto-detected)</div>
     </label>
 
+    <!-- Cc / Bcc -->
+    <div class="two-col">
+      <label class="field">
+        <span class="lbl">Cc (optional, added to every draft)</span>
+        <input type="text" id="cc" placeholder="a@example.com, b@example.com" />
+      </label>
+      <label class="field">
+        <span class="lbl">Bcc (optional, added to every draft)</span>
+        <input type="text" id="bcc" placeholder="a@example.com, b@example.com" />
+      </label>
+    </div>
+
     <!-- Actions -->
     <div class="actions">
       <button class="btn primary" id="create-btn" onclick="createDrafts()">Create drafts</button>
       <button class="btn sm" onclick="showPreview()" id="preview-btn">Preview</button>
       <span class="counter" id="count"></span>
     </div>
+
+    <div id="notice" class="notice hidden" role="alert"></div>
 
     <!-- Preview -->
     <div id="preview" class="preview-panel hidden"></div>
@@ -193,7 +225,10 @@ textarea{resize:vertical;min-height:120px;font-family:inherit}
 /* ── State ──────────────────────────────────────────────── */
 let mode = "new";
 let recipients = [];          // [{email, firstName?, company?, ...}]
-let sharedImageB64 = null;
+let images = [];              // [{cid, name, type, size, data}] data = base64
+let pdfs = [];                // [{name, type, size, data}]
+let nextImage = 1;
+let userEmail = "";
 let previewIdx = 0;
 
 /* ── Boot ───────────────────────────────────────────────── */
@@ -201,6 +236,7 @@ let previewIdx = 0;
   const r = await fetch("/api/me");
   const d = await r.json();
   if (d.connected) {
+    userEmail = d.email;
     document.getElementById("user-email").textContent = d.email;
     show("app-view"); hide("signin-view");
   } else {
@@ -217,8 +253,7 @@ function setMode(m, btn){
   document.querySelectorAll(".tab").forEach(t=>t.classList.remove("active"));
   btn.classList.add("active");
   document.getElementById("subject-field").classList.toggle("hidden", m==="followup");
-  document.getElementById("image-field").classList.toggle("hidden", m==="followup");
-  hide("preview"); hide("results");
+  hide("preview"); hide("results"); hide("notice");
 }
 
 /* ── Recipients ─────────────────────────────────────────── */
@@ -226,21 +261,29 @@ const recipientInput = document.getElementById("recipient-input");
 const recipientBox = document.getElementById("recipients-box");
 
 recipientInput.addEventListener("keydown", e => {
-  if (e.key === "Enter" || e.key === "," || e.key === "Tab") {
+  if (e.key === "Enter" || e.key === "," || (e.key === "Tab" && recipientInput.value.trim())) {
     e.preventDefault();
-    addRecipient(recipientInput.value.trim());
-    recipientInput.value = "";
+    commitRecipient();
   }
   if (e.key === "Backspace" && !recipientInput.value && recipients.length) {
     recipients.pop(); renderChips();
   }
 });
 
+recipientInput.addEventListener("blur", commitRecipient);
+
 recipientInput.addEventListener("paste", e => {
-  e.preventDefault();
   const text = (e.clipboardData || window.clipboardData).getData("text");
+  if (!text.includes("@")) return;   // part of an address: paste normally
+  e.preventDefault();
   parseCSV(text);
 });
+
+// Adds whatever is typed in the box, so nobody has to press Enter first.
+function commitRecipient() {
+  addRecipient(recipientInput.value.trim());
+  recipientInput.value = "";
+}
 
 function addRecipient(val) {
   if (!val) return;
@@ -264,6 +307,10 @@ function parseCSV(text) {
   for (const cols of lines) {
     const clean = cols.map(c => c.trim().replace(/^["']|["']$/g, ""));
     if (!clean[0]) continue;
+    if (!headers && clean.filter(Boolean).every(c => c.includes("@"))) {
+      clean.forEach(addRecipient);   // a plain list of addresses
+      continue;
+    }
     const obj = {};
     if (headers) {
       headers.forEach((h, i) => { if (clean[i]) obj[h] = clean[i]; });
@@ -293,101 +340,221 @@ function renderChips() {
   document.getElementById("count").textContent = recipients.length
     ? `${recipients.length} recipient${recipients.length > 1 ? "s" : ""}`
     : "";
+  refreshPreview();
 }
 
-/* ── Image upload ───────────────────────────────────────── */
-const dropZone = document.getElementById("drop-zone");
-const fileInput = document.getElementById("file-input");
+/* ── Files ──────────────────────────────────────────────── */
+const MAX_FILES_BYTES = 18 * 1024 * 1024;   // keep in step with gmail.py
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
-["dragover","dragenter"].forEach(ev => dropZone.addEventListener(ev, e => {
-  e.preventDefault(); dropZone.classList.add("over");
-}));
-["dragleave","drop"].forEach(ev => dropZone.addEventListener(ev, () => dropZone.classList.remove("over")));
+function setupZone(zoneId, inputId, onFiles) {
+  const zone = document.getElementById(zoneId), input = document.getElementById(inputId);
+  zone.addEventListener("click", () => input.click());
+  ["dragover","dragenter"].forEach(ev => zone.addEventListener(ev, e => {
+    e.preventDefault(); zone.classList.add("over");
+  }));
+  ["dragleave","drop"].forEach(ev => zone.addEventListener(ev, () => zone.classList.remove("over")));
+  zone.addEventListener("drop", e => { e.preventDefault(); onFiles([...e.dataTransfer.files]); });
+  input.addEventListener("change", () => { onFiles([...input.files]); input.value = ""; });
+}
+setupZone("image-zone", "image-input", files => addFiles(files, "image"));
+setupZone("pdf-zone", "pdf-input", files => addFiles(files, "pdf"));
 
-dropZone.addEventListener("drop", e => { e.preventDefault(); handleFile(e.dataTransfer.files[0]); });
-fileInput.addEventListener("change", () => { if (fileInput.files[0]) handleFile(fileInput.files[0]); });
+function readBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1] || "");
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
 
-function handleFile(file) {
-  if (!file || !file.type.startsWith("image/")) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    sharedImageB64 = reader.result.split(",")[1];
-    dropZone.innerHTML = `<img src="${reader.result}" alt="uploaded" /><br>Click to replace`;
-  };
-  reader.readAsDataURL(file);
+async function addFiles(files, kind) {
+  hide("notice");
+  for (const file of files) {
+    const okType = kind === "image" ? IMAGE_TYPES.includes(file.type)
+                                    : file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+    if (!okType) {
+      notice(`${file.name} was not added: ` + (kind === "image" ? "use PNG, JPEG, GIF or WebP." : "it is not a PDF."));
+      continue;
+    }
+    let data;
+    try { data = await readBase64(file); }
+    catch { notice(`${file.name} could not be read.`); continue; }
+    const used = [...images, ...pdfs].reduce((n, f) => n + f.size, 0);
+    if (used + file.size > MAX_FILES_BYTES) {
+      notice(`${file.name} was not added: images and PDFs together must be under 18 MB.`);
+      continue;
+    }
+    const item = {name: file.name, type: file.type, size: file.size, data};
+    if (kind === "image") images.push({cid: "image" + nextImage++, ...item});
+    else pdfs.push(item);
+  }
+  renderFiles();
+}
+
+function removeFile(kind, i) { (kind === "image" ? images : pdfs).splice(i, 1); renderFiles(); }
+
+function renderFiles() {
+  const row = (f, i, kind) => `<div class="file-row">
+      ${kind === "image" ? `<img src="${dataUrl(f)}" alt="" /><code>{{${f.cid}}}</code>` : ""}
+      <span class="name">${esc(f.name)}</span><span class="size">${fmtSize(f.size)}</span>
+      <button type="button" class="btn sm ghost" onclick="removeFile('${kind}',${i})">Remove</button>
+    </div>`;
+  document.getElementById("image-list").innerHTML = images.map((f, i) => row(f, i, "image")).join("");
+  document.getElementById("pdf-list").innerHTML = pdfs.map((f, i) => row(f, i, "pdf")).join("");
+  refreshPreview();
+}
+
+function dataUrl(f) { return `data:${f.type};base64,${f.data}`; }
+function fmtSize(n) { return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
+
+/* ── Message building (shared by preview and drafts) ────── */
+function renderTemplate(tpl, vars) {
+  // CSV headers are lower-cased, so {{firstName}} must match "firstname".
+  const lower = {};
+  for (const k in vars) lower[k.toLowerCase()] = vars[k];
+  return tpl.replace(/\{\{(\w+)\}\}/g, (m, k) => lower[k.toLowerCase()] || m);
+}
+
+// imageSrc(image) gives the <img> address: cid: in the email, data: in the preview.
+function buildBody(r, imageSrc) {
+  let tpl = document.getElementById("body").value;
+  // Plain text keeps its line breaks; HTML with its own layout is left alone.
+  if (!/<(p|div|br|table|ul|ol|h[1-6]|html|body)\b/i.test(tpl)) tpl = tpl.replace(/\r?\n/g, "<br>\n");
+  const vars = {...r};
+  for (const img of images) {
+    vars[img.cid] = `<img src="${imageSrc(img)}" alt="${esc(img.name).replace(/"/g, "&quot;")}" style="max-width:100%">`;
+    if (!tpl.toLowerCase().includes(`{{${img.cid}}}`)) tpl += `<br>\n{{${img.cid}}}`;
+  }
+  return renderTemplate(tpl, vars);
+}
+
+function splitAddresses(id) {
+  return document.getElementById(id).value.split(/[,;\n]/).map(a => a.trim()).filter(Boolean);
+}
+
+// Returns true when the form is ready; otherwise says what is missing.
+function checkForm() {
+  hide("notice");
+  commitRecipient();
+  if (!recipients.length) return notice("Add at least one recipient with a valid email address.");
+  if (mode === "new" && !document.getElementById("subject").value.trim()) return notice("Add a subject.");
+  if (!document.getElementById("body").value.trim() && !images.length) return notice("Write a message first.");
+  for (const id of ["cc", "bcc"]) {
+    const bad = splitAddresses(id).find(a => !/^([^<>]*<)?[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>?$/.test(a));
+    if (bad) return notice(`"${bad}" in ${id === "cc" ? "Cc" : "Bcc"} is not a valid email address.`);
+  }
+  return true;
+}
+
+function notice(text, html = "") {
+  const el = document.getElementById("notice");
+  el.textContent = text;
+  el.insertAdjacentHTML("beforeend", html);
+  show("notice");
+  return false;
 }
 
 /* ── Preview ────────────────────────────────────────────── */
 function showPreview() {
-  if (!recipients.length) return;
+  if (!checkForm()) return;
   previewIdx = 0;
-  renderPreview();
   show("preview");
+  renderPreview();
 }
+
+function refreshPreview() {
+  if (document.getElementById("preview").classList.contains("hidden")) return;
+  if (!recipients.length) return hide("preview");
+  previewIdx = Math.min(previewIdx, recipients.length - 1);
+  renderPreview();
+}
+["subject", "body", "cc", "bcc"].forEach(id => document.getElementById(id).addEventListener("input", refreshPreview));
 
 function renderPreview() {
   const r = recipients[previewIdx];
-  const vars = {...r};
-  const subj = mode === "new" ? renderTemplate(document.getElementById("subject").value, vars) : "(reply in existing thread)";
-  const body = renderTemplate(document.getElementById("body").value, vars);
+  const subj = mode === "new" ? renderTemplate(document.getElementById("subject").value, r) : "(reply in existing thread)";
+  const cc = splitAddresses("cc").join(", "), bcc = splitAddresses("bcc").join(", ");
   document.getElementById("preview").innerHTML = `
     <h4>Preview</h4>
     <div class="preview-to">To: ${esc(r.email)}</div>
+    ${cc ? `<div class="preview-to">Cc: ${esc(cc)}</div>` : ""}
+    ${bcc ? `<div class="preview-to">Bcc: ${esc(bcc)}</div>` : ""}
     <div class="preview-subject">${esc(subj)}</div>
-    <div class="preview-body">${body.replace(/\n/g,"<br>")}</div>
+    <iframe class="preview-body" sandbox title="Email preview"></iframe>
+    ${pdfs.length ? `<div class="preview-files">Attached: ${pdfs.map(f => `${esc(f.name)} (${fmtSize(f.size)})`).join(", ")}</div>` : ""}
     <div class="preview-nav">
       <button class="btn sm" ${previewIdx===0?"disabled":""} onclick="previewIdx--;renderPreview()">← Prev</button>
       <span>${previewIdx+1} / ${recipients.length}</span>
       <button class="btn sm" ${previewIdx>=recipients.length-1?"disabled":""} onclick="previewIdx++;renderPreview()">Next →</button>
     </div>`;
-}
-
-function renderTemplate(tpl, vars) {
-  return tpl.replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] || `{{${k}}}`);
+  // Sandboxed, so HTML in the message cannot touch the app.
+  document.querySelector("#preview iframe").srcdoc =
+    `<body style="font:14px Arial,sans-serif;margin:12px">${buildBody(r, dataUrl)}</body>`;
 }
 
 /* ── Create drafts ──────────────────────────────────────── */
+const BATCH = 5;   // small requests, so long lists do not hit the host's time limit
+
 async function createDrafts() {
-  if (!recipients.length) return;
+  if (!checkForm()) return;
   const btn = document.getElementById("create-btn");
-  btn.disabled = true; btn.textContent = "Creating…";
+  btn.disabled = true;
+  hide("results");
 
-  const drafts = recipients.map(r => {
-    const vars = {...r};
-    const item = {
-      to: r.email,
-      body: renderTemplate(document.getElementById("body").value, vars),
-      variables: vars,
-    };
-    if (mode === "new") item.subject = renderTemplate(document.getElementById("subject").value, vars);
-    return item;
-  });
+  const cc = splitAddresses("cc").join(", "), bcc = splitAddresses("bcc").join(", ");
+  const drafts = recipients.map(r => ({
+    to: r.email, cc, bcc,
+    body: buildBody(r, img => "cid:" + img.cid),
+    subject: mode === "new" ? renderTemplate(document.getElementById("subject").value, r) : undefined,
+  }));
+  const files = {
+    campaign: mode,
+    images: images.map(({cid, name, type, data}) => ({cid, name, type, data})),
+    attachments: pdfs.map(({name, data}) => ({name, data})),
+  };
 
+  const results = [];
   try {
-    const resp = await fetch("/api/create-drafts", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({
-        campaign: mode,
-        drafts,
-        sharedImage: mode === "new" ? sharedImageB64 : undefined,
-      }),
-    });
-    if (resp.status === 401) { location.reload(); return; }
-    const data = await resp.json();
-    renderResults(data);
+    for (let i = 0; i < drafts.length; i += BATCH) {
+      btn.textContent = `Creating… ${i} / ${drafts.length}`;
+      const resp = await fetch("/api/create-drafts", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({...files, drafts: drafts.slice(i, i + BATCH)}),
+      });
+      if (resp.status === 401) {
+        notice("You have been signed out. Your message is still here: ",
+          '<a href="/auth/login" target="_blank" rel="noopener">sign in again in a new tab</a>, then come back and click Create drafts.');
+        break;
+      }
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(typeof err.detail === "string" ? err.detail : `the server returned an error (${resp.status})`);
+      }
+      results.push(...(await resp.json()).results);
+    }
   } catch (err) {
-    alert("Request failed: " + err.message);
+    notice("Could not create all drafts: " + err.message);
   } finally {
     btn.disabled = false; btn.textContent = "Create drafts";
   }
+  if (!results.length) return;
+  // A stopped run may have reached Gmail, so say so instead of inviting duplicates.
+  drafts.slice(results.length).forEach(d =>
+    results.push({to: d.to, ok: false, reason: "Not confirmed. Check your Gmail drafts before retrying."}));
+  renderResults(results);
 }
 
-function renderResults(data) {
+function renderResults(results) {
   const el = document.getElementById("results");
+  const created = results.filter(r => r.ok).length;
   el.innerHTML = `<h4 style="font-size:.85rem;font-weight:600;margin-bottom:.5rem">
-    Created ${data.created} of ${data.total} drafts</h4>` +
-    data.results.map(r => `
+    Created ${created} of ${results.length} drafts</h4>` +
+    (created ? `<p style="font-size:.85rem;margin-bottom:.5rem">Nothing has been sent yet.
+      <a href="https://mail.google.com/mail/?authuser=${encodeURIComponent(userEmail)}#drafts" target="_blank" rel="noopener">Open Gmail drafts</a> to review and send.</p>` : "") +
+    results.map(r => `
       <div class="result-row">
         <span class="dot ${r.ok?"ok":"fail"}"></span>
         <span>${esc(r.to)}</span>

@@ -1,19 +1,25 @@
 """Gmail API helpers for creating drafts.
 
 Two modes:
-  • create_new_draft   — a fresh email with merged {{variables}} and an optional image.
+  • create_new_draft   — a fresh email with merged {{variables}}.
   • create_followup_draft — finds the recipient's most recent thread and drafts
                             an in-thread reply (correct Subject + In-Reply-To).
+
+Both accept cc/bcc, inline images and PDF attachments.
 """
 
 import base64
+import io
 import re
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
-from email.mime.image import MIMEImage
+from dataclasses import dataclass, field
+from email.message import EmailMessage
+from email.policy import SMTP
 
+from google.auth.exceptions import RefreshError
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
+from googleapiclient.http import MediaIoBaseUpload
 
 from . import store
 
@@ -52,49 +58,122 @@ def _render(template: str, variables: dict) -> str:
     return _VAR_RE.sub(_sub, template)
 
 
+# ── Files shared by a batch ──────────────────────────────────
+
+IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+# Gmail rejects messages over 25 MB, and base64 encoding adds about a third.
+MAX_FILES_BYTES = 18 * 1024 * 1024
+
+
+@dataclass
+class Files:
+    """Decoded files. Images are (cid, name, type, bytes); PDFs are (name, bytes)."""
+
+    images: list[tuple[str, str, str, bytes]] = field(default_factory=list)
+    pdfs: list[tuple[str, bytes]] = field(default_factory=list)
+
+
+def _clean_name(name: str, default: str) -> str:
+    return re.sub(r"[\x00-\x1f/\\\\]", "_", name or "").strip() or default
+
+
+def parse_files(images: list[dict], attachments: list[dict]) -> Files:
+    """Decode and check uploads. Raises ValueError with a user-facing message."""
+    files = Files()
+    total = 0
+    for img in images:
+        name = _clean_name(img.get("name", ""), "image")
+        if img.get("type") not in IMAGE_TYPES:
+            raise ValueError(f"{name}: images must be PNG, JPEG, GIF or WebP.")
+        if not re.fullmatch(r"\w+", img.get("cid", "")):
+            raise ValueError(f"{name}: invalid image reference.")
+        data = base64.b64decode(img.get("data", ""))
+        total += len(data)
+        files.images.append((img["cid"], name, img["type"], data))
+    for att in attachments:
+        name = _clean_name(att.get("name", ""), "attachment.pdf")
+        data = base64.b64decode(att.get("data", ""))
+        if b"%PDF-" not in data[:1024]:
+            raise ValueError(f"{name} is not a PDF.")
+        total += len(data)
+        files.pdfs.append((name, data))
+    if total > MAX_FILES_BYTES:
+        raise ValueError("Images and PDFs together must be under 18 MB.")
+    return files
+
+
+# ── Message building ─────────────────────────────────────────
+
+
+def _build_message(
+    item: dict, subject: str, files: Files, reply_to_id: str = ""
+) -> bytes:
+    msg = EmailMessage(policy=SMTP)
+    msg["To"] = item["to"]
+    if item.get("cc"):
+        msg["Cc"] = item["cc"]
+    if item.get("bcc"):
+        msg["Bcc"] = item["bcc"]
+    msg["Subject"] = subject
+    if reply_to_id:
+        msg["In-Reply-To"] = reply_to_id
+        msg["References"] = reply_to_id
+
+    body = _render(item.get("body", ""), item.get("variables", {}))
+    msg.set_content(body, subtype="html")
+    # The body refers to images as <img src="cid:...">.
+    for cid, name, mime, data in files.images:
+        msg.add_related(
+            data, maintype="image", subtype=mime.split("/")[1],
+            cid=f"<{cid}>", filename=name, disposition="inline",
+        )
+    for name, data in files.pdfs:
+        msg.add_attachment(
+            data, maintype="application", subtype="pdf", filename=name
+        )
+    return msg.as_bytes()
+
+
+def _create_draft(service, raw: bytes, thread_id: str | None = None) -> str:
+    # Media upload, because JSON request bodies are too small for attachments.
+    media = MediaIoBaseUpload(
+        io.BytesIO(raw), mimetype="message/rfc822", resumable=True
+    )
+    body = {"message": {"threadId": thread_id}} if thread_id else {}
+    draft = service.users().drafts().create(
+        userId="me", body=body, media_body=media
+    ).execute()
+    return draft["id"]
+
+
+def explain_error(e: Exception) -> str:
+    """Turn common Google failures into something the user can act on."""
+    if isinstance(e, RefreshError):
+        return "Your Google sign-in has expired. Sign out, then sign in again."
+    if isinstance(e, HttpError):
+        text = str(e)
+        if "accessNotConfigured" in text or "SERVICE_DISABLED" in text:
+            return "The Gmail API is not enabled in your Google Cloud project."
+        if "insufficient" in text.lower():
+            return (
+                "Gmail permission is missing. Sign out, sign in again, "
+                "and tick every permission box."
+            )
+    return str(e) or type(e).__name__
+
+
 # ── New-email drafts ─────────────────────────────────────────
 
 
-def _build_new_message(
-    to: str,
-    subject: str,
-    body_html: str,
-    image_bytes: bytes | None = None,
-) -> str:
-    if image_bytes:
-        msg = MIMEMultipart("related")
-        msg.attach(MIMEText(body_html, "html"))
-        img = MIMEImage(image_bytes, _subtype="png")
-        img.add_header("Content-ID", "<shared_image>")
-        img.add_header("Content-Disposition", "inline")
-        msg.attach(img)
-    else:
-        msg = MIMEText(body_html, "html")
-
-    msg["To"] = to
-    msg["Subject"] = subject
-    return base64.urlsafe_b64encode(msg.as_bytes()).decode()
-
-
-def create_new_draft(email: str, item: dict, shared_image: str | None = None) -> dict:
+def create_new_draft(email: str, item: dict, files: Files) -> dict:
     """Create a fresh draft in *email*'s Gmail.
 
-    *item* keys: to, subject, body, variables (optional dict).
-    *shared_image*: optional base64-encoded PNG shared across the batch.
+    *item* keys: to, subject, body, cc, bcc, variables (last three optional).
     """
-    service = _get_service(email)
-    variables = item.get("variables", {})
-    subject = _render(item["subject"], variables)
-    body = _render(item["body"], variables)
-
-    image_bytes = base64.b64decode(shared_image) if shared_image else None
-    raw = _build_new_message(item["to"], subject, body, image_bytes)
-
-    draft = service.users().drafts().create(
-        userId="me", body={"message": {"raw": raw}}
-    ).execute()
-
-    return {"to": item["to"], "ok": True, "draftId": draft["id"]}
+    subject = _render(item["subject"], item.get("variables", {}))
+    raw = _build_message(item, subject, files)
+    draft_id = _create_draft(_get_service(email), raw)
+    return {"to": item["to"], "ok": True, "draftId": draft_id}
 
 
 # ── Follow-up (in-thread) drafts ─────────────────────────────
@@ -115,10 +194,10 @@ def _find_latest_thread(service, recipient: str) -> dict | None:
     ).execute()
 
 
-def create_followup_draft(email: str, item: dict) -> dict:
+def create_followup_draft(email: str, item: dict, files: Files) -> dict:
     """Draft a reply inside the most recent thread with the recipient.
 
-    *item* keys: to, body, variables (optional dict).
+    *item* keys: to, body, cc, bcc, variables (last three optional).
     """
     service = _get_service(email)
     recipient = item["to"]
@@ -131,28 +210,12 @@ def create_followup_draft(email: str, item: dict) -> dict:
     last_msg = messages[-1]
 
     # Pull Subject and Message-ID from the last message in the thread.
-    headers = {h["name"]: h["value"] for h in last_msg["payload"]["headers"]}
-    subject = headers.get("Subject", "")
+    # Header names vary in case between mail clients ("Message-Id").
+    headers = {h["name"].lower(): h["value"] for h in last_msg["payload"]["headers"]}
+    subject = " ".join(headers.get("subject", "").split())
     if not subject.lower().startswith("re:"):
         subject = "Re: " + subject
-    message_id = headers.get("Message-ID", "")
 
-    variables = item.get("variables", {})
-    body = _render(item.get("body", ""), variables)
-
-    reply = MIMEText(body, "html")
-    reply["To"] = recipient
-    reply["Subject"] = subject
-    if message_id:
-        reply["In-Reply-To"] = message_id
-        reply["References"] = message_id
-
-    raw = base64.urlsafe_b64encode(reply.as_bytes()).decode()
-    draft = service.users().drafts().create(
-        userId="me",
-        body={
-            "message": {"raw": raw, "threadId": thread["id"]},
-        },
-    ).execute()
-
-    return {"to": recipient, "ok": True, "draftId": draft["id"]}
+    raw = _build_message(item, subject, files, headers.get("message-id", "").strip())
+    draft_id = _create_draft(service, raw, thread["id"])
+    return {"to": recipient, "ok": True, "draftId": draft_id}

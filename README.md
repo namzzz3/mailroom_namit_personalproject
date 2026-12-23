@@ -13,7 +13,9 @@ Mass-email tools send on your behalf and land in spam. Mailroom takes a differen
 - **Google OAuth per user** — each person signs in once; tokens are stored server-side.
 - **New-email mode** — compose a template with `{{firstName}}`, `{{company}}`, etc., add recipients (type or paste CSV), and create one draft per person.
 - **Follow-up mode** — finds each recipient's latest thread and drafts an in-thread reply with the correct `Subject`, `In-Reply-To`, and `References` headers.
-- **Inline images** — attach a shared image that gets embedded in every draft.
+- **Cc and Bcc** — added to every draft in the batch.
+- **Inline images** — embedded in every draft; place them with `{{image1}}` or let them go at the end.
+- **PDF attachments** — attached to every draft (images and PDFs together up to 18 MB).
 - **Live preview** — step through each personalised draft before creating anything.
 - **Minimal permissions** — only `gmail.compose` (create drafts) and `gmail.readonly` (find threads for follow-ups). Cannot send or delete.
 
