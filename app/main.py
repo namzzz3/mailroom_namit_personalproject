@@ -6,6 +6,7 @@ Routes:
   /api/me           → current user info
   /api/logout       → clear session
   /api/create-drafts → batch-create Gmail drafts (new or follow-up)
+  /api/send         → send the same batch straight away
   /                 → SPA frontend
 """
 
@@ -157,16 +158,25 @@ def logout():
 
 @app.post("/api/create-drafts")
 async def create_drafts(request: Request):
+    return await _handle_batch(request, send=False)
+
+
+@app.post("/api/send")
+async def send_emails(request: Request):
+    return await _handle_batch(request, send=True)
+
+
+async def _handle_batch(request: Request, send: bool) -> dict:
     email = _current_user(request)
     if not email or not store.has_token(email):
         raise HTTPException(401, "not_connected")
 
     payload = await request.json()
     # Gmail calls block, so keep them off the event loop (health checks run there).
-    return await run_in_threadpool(_create_drafts, email, payload)
+    return await run_in_threadpool(_process_batch, email, payload, send)
 
 
-def _create_drafts(email: str, payload: dict) -> dict:
+def _process_batch(email: str, payload: dict, send: bool) -> dict:
     items = payload.get("drafts", [])
     try:
         files = gmail.parse_files(
@@ -176,11 +186,11 @@ def _create_drafts(email: str, payload: dict) -> dict:
         raise HTTPException(400, str(e))
 
     followup = payload.get("campaign") == "followup"
-    create = gmail.create_followup_draft if followup else gmail.create_new_draft
+    deliver = gmail.followup_message if followup else gmail.new_message
     results = []
     for item in items:
         try:
-            results.append(create(email, item, files))
+            results.append(deliver(email, item, files, send))
         except Exception as e:
             results.append(
                 {"to": item.get("to"), "ok": False, "reason": gmail.explain_error(e)}

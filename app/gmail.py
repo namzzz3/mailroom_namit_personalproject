@@ -1,11 +1,11 @@
-"""Gmail API helpers for creating drafts.
+"""Gmail API helpers for creating drafts and sending mail.
 
 Two modes:
-  • create_new_draft   — a fresh email with merged {{variables}}.
-  • create_followup_draft — finds the recipient's most recent thread and drafts
-                            an in-thread reply (correct Subject + In-Reply-To).
+  • new_message      — a fresh email with merged {{variables}}.
+  • followup_message — finds the recipient's most recent thread and writes
+                       an in-thread reply (correct Subject + In-Reply-To).
 
-Both accept cc/bcc, inline images and PDF attachments.
+Both save a draft, or send at once when *send* is true, and accept cc/bcc, inline images and PDF attachments.
 """
 
 import base64
@@ -134,16 +134,25 @@ def _build_message(
     return msg.as_bytes()
 
 
-def _create_draft(service, raw: bytes, thread_id: str | None = None) -> str:
+def _deliver(
+    service, raw: bytes, send: bool, thread_id: str | None = None
+) -> dict:
+    """Send the message, or save it as a draft. Returns the new object's id."""
     # Media upload, because JSON request bodies are too small for attachments.
     media = MediaIoBaseUpload(
         io.BytesIO(raw), mimetype="message/rfc822", resumable=True
     )
-    body = {"message": {"threadId": thread_id}} if thread_id else {}
+    message = {"threadId": thread_id} if thread_id else {}
+    if send:
+        sent = service.users().messages().send(
+            userId="me", body=message, media_body=media
+        ).execute()
+        return {"messageId": sent["id"]}
+    body = {"message": message} if message else {}
     draft = service.users().drafts().create(
         userId="me", body=body, media_body=media
     ).execute()
-    return draft["id"]
+    return {"draftId": draft["id"]}
 
 
 def explain_error(e: Exception) -> str:
@@ -162,21 +171,20 @@ def explain_error(e: Exception) -> str:
     return str(e) or type(e).__name__
 
 
-# ── New-email drafts ─────────────────────────────────────────
+# ── New emails ─────────────────────────────────────────
 
 
-def create_new_draft(email: str, item: dict, files: Files) -> dict:
-    """Create a fresh draft in *email*'s Gmail.
+def new_message(email: str, item: dict, files: Files, send: bool = False) -> dict:
+    """Draft or send a fresh email from *email*'s Gmail.
 
     *item* keys: to, subject, body, cc, bcc, variables (last three optional).
     """
     subject = _render(item["subject"], item.get("variables", {}))
     raw = _build_message(item, subject, files)
-    draft_id = _create_draft(_get_service(email), raw)
-    return {"to": item["to"], "ok": True, "draftId": draft_id}
+    return {"to": item["to"], "ok": True, **_deliver(_get_service(email), raw, send)}
 
 
-# ── Follow-up (in-thread) drafts ─────────────────────────────
+# ── Follow-ups (in-thread) ─────────────────────────────
 
 
 def _find_latest_thread(service, recipient: str) -> dict | None:
@@ -194,8 +202,10 @@ def _find_latest_thread(service, recipient: str) -> dict | None:
     ).execute()
 
 
-def create_followup_draft(email: str, item: dict, files: Files) -> dict:
-    """Draft a reply inside the most recent thread with the recipient.
+def followup_message(
+    email: str, item: dict, files: Files, send: bool = False
+) -> dict:
+    """Draft or send a reply inside the most recent thread with the recipient.
 
     *item* keys: to, body, cc, bcc, variables (last three optional).
     """
@@ -217,5 +227,4 @@ def create_followup_draft(email: str, item: dict, files: Files) -> dict:
         subject = "Re: " + subject
 
     raw = _build_message(item, subject, files, headers.get("message-id", "").strip())
-    draft_id = _create_draft(service, raw, thread["id"])
-    return {"to": recipient, "ok": True, "draftId": draft_id}
+    return {"to": recipient, "ok": True, **_deliver(service, raw, send, thread["id"])}

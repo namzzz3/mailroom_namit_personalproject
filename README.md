@@ -1,12 +1,12 @@
 # Mailroom
 
-I created this tool that lets me create personalised Gmail drafts at scale — new emails with merge fields or threaded follow-ups — without ever sending automatically.
+I created this tool that lets me create personalised Gmail drafts at scale — new emails with merge fields or threaded follow-ups — and send them when I choose to.
 
-Each team member signs in with their own Google account. Drafts land in *their* Gmail, ready for a human to review and hit Send.
+Each team member signs in with their own Google account. Drafts land in *their* Gmail, ready for a human to review and hit Send. **Send now** skips the draft step, after a confirmation.
 
 ## Why
 
-Mass-email tools send on your behalf and land in spam. Mailroom takes a different approach: it writes drafts into your real inbox so every message goes out from *you*, threaded correctly, with your signature. Nothing is sent until you click Send in Gmail.
+Mass-email tools send on your behalf and land in spam. Mailroom takes a different approach: it writes drafts into your real inbox so every message goes out from *you*, threaded correctly, with your signature. Nothing is sent until you click Send in Gmail, or confirm **Send now** in Mailroom.
 
 ## Features
 
@@ -17,7 +17,7 @@ Mass-email tools send on your behalf and land in spam. Mailroom takes a differen
 - **Inline images** — embedded in every draft; place them with `{{image1}}` or let them go at the end.
 - **PDF attachments** — attached to every draft (images and PDFs together up to 18 MB).
 - **Live preview** — step through each personalised draft before creating anything.
-- **Minimal permissions** — only `gmail.compose` (create drafts) and `gmail.readonly` (find threads for follow-ups). Cannot send or delete.
+- **Minimal permissions** — only `gmail.compose` (create drafts and send) and `gmail.readonly` (find threads for follow-ups). The app never deletes mail.
 
 ## Architecture
 
@@ -31,7 +31,8 @@ Mass-email tools send on your behalf and land in spam. Mailroom takes a differen
 │  FastAPI                              │
 │  ├── /auth/login, /auth/callback      │  ← Google OAuth
 │  ├── /api/me, /api/logout             │
-│  └── /api/create-drafts               │  ← batch draft creation
+│  ├── /api/create-drafts               │  ← batch draft creation
+│  └── /api/send                        │  ← batch sending
 ├───────────────────────────────────────┤
 │  gmail.py          store.py           │
 │  Gmail API         file-backed tokens │
@@ -103,7 +104,7 @@ mailroom/
 ## Security notes
 
 - Tokens are stored as individual files in `./data/` with `0600` permissions.
-- The app **never sends mail** — it only creates drafts. Revoke access anytime at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+- The app sends mail only when a signed-in user confirms **Send now**. Revoke access anytime at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
 - Session cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` when served over HTTPS.
 - Set `MAILROOM_ALLOWED_DOMAIN` to restrict sign-in to your team's domain.
 

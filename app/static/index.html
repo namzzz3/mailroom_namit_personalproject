@@ -37,7 +37,7 @@ header .user{display:flex;align-items:center;gap:.75rem;font-size:.85rem;color:v
 .btn:hover{background:#f0efec;border-color:#ccc}
 .btn.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
 .btn.primary:hover{background:var(--accent-hover)}
-.btn.primary:disabled{opacity:.5;cursor:not-allowed}
+.btn:disabled{opacity:.5;cursor:not-allowed}
 .btn.sm{padding:.35rem .7rem;font-size:.8rem}
 .btn.ghost{border:none;background:none;color:var(--text-2)}
 .btn.ghost:hover{color:var(--text);background:#f0efec}
@@ -131,7 +131,7 @@ textarea{resize:vertical;min-height:120px;font-family:inherit}
   <!-- ── Sign-in ─────────────────────────────────── -->
   <div id="signin-view" class="signin hidden">
     <h2>Mailroom</h2>
-    <p>Sign in with your Google account to create personalised email drafts directly in your Gmail.</p>
+    <p>Sign in with your Google account to draft or send personalised emails from your Gmail.</p>
     <a href="/auth/login" class="btn primary">
       <svg viewBox="0 0 48 48"><path fill="#4285F4" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#34A853" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59a14.5 14.5 0 0 1 0-9.18l-7.98-6.19a24.0 24.0 0 0 0 0 21.56l7.98-6.19z"/><path fill="#EA4335" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
       Sign in with Google
@@ -206,8 +206,9 @@ textarea{resize:vertical;min-height:120px;font-family:inherit}
 
     <!-- Actions -->
     <div class="actions">
-      <button class="btn primary" id="create-btn" onclick="createDrafts()">Create drafts</button>
-      <button class="btn sm" onclick="showPreview()" id="preview-btn">Preview</button>
+      <button class="btn primary" id="create-btn" onclick="deliver(false)">Create drafts</button>
+      <button class="btn" id="send-btn" onclick="deliver(true)">Send now</button>
+      <button class="btn" onclick="showPreview()" id="preview-btn">Preview</button>
       <span class="counter" id="count"></span>
     </div>
 
@@ -494,14 +495,11 @@ function renderPreview() {
     `<body style="font:14px Arial,sans-serif;margin:12px">${buildBody(r, dataUrl)}</body>`;
 }
 
-/* ── Create drafts ──────────────────────────────────────── */
+/* ── Create drafts / send ──────────────────────────────────────── */
 const BATCH = 5;   // small requests, so long lists do not hit the host's time limit
 
-async function createDrafts() {
+async function deliver(send) {
   if (!checkForm()) return;
-  const btn = document.getElementById("create-btn");
-  btn.disabled = true;
-  hide("results");
 
   const cc = splitAddresses("cc").join(", "), bcc = splitAddresses("bcc").join(", ");
   const drafts = recipients.map(r => ({
@@ -509,6 +507,22 @@ async function createDrafts() {
     body: buildBody(r, img => "cid:" + img.cid),
     subject: mode === "new" ? renderTemplate(document.getElementById("subject").value, r) : undefined,
   }));
+
+  if (send) {
+    // Sending cannot be undone, so never let a raw {{field}} go out.
+    for (const d of drafts) {
+      const gap = ((d.subject || "") + d.body).match(/\{\{\w+\}\}/);
+      if (gap) return notice(`Nothing was sent: ${gap[0]} has no value for ${d.to}.`);
+    }
+    const n = drafts.length;
+    const extra = cc || bcc ? `\n\nEvery email also goes to: ${[cc, bcc].filter(Boolean).join(", ")}` : "";
+    if (!confirm(`Send ${n} email${n > 1 ? "s" : ""} now from ${userEmail}? This cannot be undone.${extra}`)) return;
+  }
+
+  const btn = document.getElementById(send ? "send-btn" : "create-btn"), label = btn.textContent;
+  const buttons = ["create-btn", "send-btn"].map(id => document.getElementById(id));
+  buttons.forEach(b => b.disabled = true);
+  hide("results");
   const files = {
     campaign: mode,
     images: images.map(({cid, name, type, data}) => ({cid, name, type, data})),
@@ -518,15 +532,15 @@ async function createDrafts() {
   const results = [];
   try {
     for (let i = 0; i < drafts.length; i += BATCH) {
-      btn.textContent = `Creating… ${i} / ${drafts.length}`;
-      const resp = await fetch("/api/create-drafts", {
+      btn.textContent = `${send ? "Sending" : "Creating"}… ${i} / ${drafts.length}`;
+      const resp = await fetch(send ? "/api/send" : "/api/create-drafts", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({...files, drafts: drafts.slice(i, i + BATCH)}),
       });
       if (resp.status === 401) {
         notice("You have been signed out. Your message is still here: ",
-          '<a href="/auth/login" target="_blank" rel="noopener">sign in again in a new tab</a>, then come back and click Create drafts.');
+          '<a href="/auth/login" target="_blank" rel="noopener">sign in again in a new tab</a>, then come back and try again.');
         break;
       }
       if (!resp.ok) {
@@ -536,24 +550,31 @@ async function createDrafts() {
       results.push(...(await resp.json()).results);
     }
   } catch (err) {
-    notice("Could not create all drafts: " + err.message);
+    notice(`Could not ${send ? "send all emails" : "create all drafts"}: ${err.message}`);
   } finally {
-    btn.disabled = false; btn.textContent = "Create drafts";
+    buttons.forEach(b => b.disabled = false); btn.textContent = label;
   }
-  if (!results.length) return;
   // A stopped run may have reached Gmail, so say so instead of inviting duplicates.
-  drafts.slice(results.length).forEach(d =>
-    results.push({to: d.to, ok: false, reason: "Not confirmed. Check your Gmail drafts before retrying."}));
-  renderResults(results);
+  drafts.slice(results.length).forEach(d => results.push({to: d.to, ok: false,
+    reason: `Not confirmed. Check your Gmail ${send ? "Sent folder" : "drafts"} before retrying.`}));
+  if (send) {
+    // Drop people already emailed, so a second click cannot email them twice.
+    const done = new Set(results.filter(r => r.ok).map(r => r.to));
+    recipients = recipients.filter(r => !done.has(r.email));
+    renderChips();
+  }
+  renderResults(results, send);
 }
 
-function renderResults(results) {
+function renderResults(results, send) {
   const el = document.getElementById("results");
+  const gmailUrl = `https://mail.google.com/mail/?authuser=${encodeURIComponent(userEmail)}`;
   const created = results.filter(r => r.ok).length;
   el.innerHTML = `<h4 style="font-size:.85rem;font-weight:600;margin-bottom:.5rem">
-    Created ${created} of ${results.length} drafts</h4>` +
-    (created ? `<p style="font-size:.85rem;margin-bottom:.5rem">Nothing has been sent yet.
-      <a href="https://mail.google.com/mail/?authuser=${encodeURIComponent(userEmail)}#drafts" target="_blank" rel="noopener">Open Gmail drafts</a> to review and send.</p>` : "") +
+    ${send ? `Sent ${created} of ${results.length} emails` : `Created ${created} of ${results.length} drafts`}</h4>` +
+    (created ? `<p style="font-size:.85rem;margin-bottom:.5rem">${send
+      ? `<a href="${gmailUrl}#sent" target="_blank" rel="noopener">Open Gmail Sent folder</a>. People already emailed were removed from Recipients.`
+      : `Nothing has been sent yet. <a href="${gmailUrl}#drafts" target="_blank" rel="noopener">Open Gmail drafts</a> to review and send.`}</p>` : "") +
     results.map(r => `
       <div class="result-row">
         <span class="dot ${r.ok?"ok":"fail"}"></span>
